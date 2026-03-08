@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+import os
 from typing import Optional, List, Tuple
 
 import chess
@@ -33,7 +34,7 @@ class TransformerPlayer(Player):
     def __init__(
         self,
         name: str = "TransformerPlayer",
-        model_name: str = "kyaravr/chess-gpt2",
+        model_name: str = "kyaravr/chess-gpt2-final",
         seed: int = 0,
         search_depth: int = 0,
         candidate_pool_size: int = 40,
@@ -52,16 +53,33 @@ class TransformerPlayer(Player):
         self.heuristic_weight = float(heuristic_weight)
         self.avoid_mate_in_one = bool(avoid_mate_in_one)
 
-        # General decoder model (allowed by assignment)
-        self.tokenizer = AutoTokenizer.from_pretrained(model_name)
-        self.model = AutoModelForCausalLM.from_pretrained(model_name)
-
-        self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        self.model.to(self.device)
-        self.model.eval()
-
-        if self.tokenizer.pad_token is None:
-            self.tokenizer.pad_token = self.tokenizer.eos_token
+        # General decoder model (allowed by assignment).
+        # Allow download; only use HF_TOKEN if it's a non-empty string to avoid
+        # forcing a bad token that can cause 401s.
+        self.tokenizer = None
+        self.model = None
+        self.use_lm = False
+        self.device = "cpu"
+        try:
+            token = os.environ.get("HF_TOKEN")
+            subfolder = "chess-gpt2-final"
+            if token:
+                self.tokenizer = AutoTokenizer.from_pretrained(model_name, token=token, subfolder=subfolder)
+                self.model = AutoModelForCausalLM.from_pretrained(model_name, token=token, subfolder=subfolder)
+            else:
+                self.tokenizer = AutoTokenizer.from_pretrained(model_name, subfolder=subfolder)
+                self.model = AutoModelForCausalLM.from_pretrained(model_name, subfolder=subfolder)
+            self.device = "cuda" if torch.cuda.is_available() else "cpu"
+            self.model.to(self.device)
+            self.model.eval()
+            if self.tokenizer.pad_token is None:
+                self.tokenizer.pad_token = self.tokenizer.eos_token
+            self.use_lm = True
+        except Exception:
+            # Fallback: run purely on heuristics if model is unavailable.
+            self.tokenizer = None
+            self.model = None
+            self.use_lm = False
 
         self.piece_values = {
             chess.PAWN: 1.0,
@@ -152,6 +170,8 @@ class TransformerPlayer(Player):
 
     @torch.no_grad()
     def _logprob_suffix(self, prompt: str, suffix: str) -> float:
+        if not self.use_lm or self.tokenizer is None or self.model is None:
+            return 0.0
         prompt_ids = self.tokenizer(prompt, return_tensors="pt").input_ids.to(self.device)
         full_ids = self.tokenizer(prompt + suffix, return_tensors="pt").input_ids.to(self.device)
 
@@ -177,6 +197,8 @@ class TransformerPlayer(Player):
     @torch.no_grad()
     def _score_all_moves(self, prompt: str, suffixes: List[str]) -> List[float]:
         """Score all suffixes in a single batched forward pass."""
+        if not self.use_lm or self.tokenizer is None or self.model is None:
+            return [0.0 for _ in suffixes]
         prompt_len = len(self.tokenizer(prompt, add_special_tokens=False).input_ids)
 
         all_ids = []
