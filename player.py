@@ -53,9 +53,6 @@ class TransformerPlayer(Player):
         self.heuristic_weight = float(heuristic_weight)
         self.avoid_mate_in_one = bool(avoid_mate_in_one)
 
-        # General decoder model (allowed by assignment).
-        # Allow download; only use HF_TOKEN if it's a non-empty string to avoid
-        # forcing a bad token that can cause 401s.
         self.tokenizer = None
         self.model = None
         self.use_lm = False
